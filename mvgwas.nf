@@ -28,6 +28,7 @@ params.l = 500
 params.t = 'none'
 params.i = 'none'
 params.ng = 10
+params.pt = true
 params.dir = 'result'
 params.out = 'mvgwas.tsv'
 params.help = false
@@ -52,6 +53,8 @@ if (params.help) {
     log.info " --t TRANSFOMATION           phenotype transformation: none, sqrt, log (default: $params.t)"
     log.info " --i INTERACTION             test for interaction with a covariate: none, <covariate> (default: $params.i)"
     log.info " --ng INDIVIDUALS/GENOTYPE   minimum number of individuals per genotype group (default: $params.ng)"
+    log.info " --pt true|false             also write per-trait N, AF_ALT, BETA_<trait>, SE_<trait> for meta-analysis;"
+    log.info "                             only without --i (default: $params.pt; false = original 9-column output)"
     log.info " --dir DIRECTORY             output directory (default: $params.dir)"
     log.info " --out OUTPUT                output file (default: $params.out)"
     log.info ''
@@ -82,7 +85,8 @@ log.info "Covariates                   : ${params.cov}"
 log.info "Variants/chunk               : ${params.l}"
 log.info "Phenotype transformation     : ${params.t}"
 log.info "Interaction                  : ${params.i}"
-log.info "Individuals/genotype         : ${params.ng}" 
+log.info "Individuals/genotype         : ${params.ng}"
+log.info "Per-trait statistics         : ${params.pt}"
 log.info "Output directory             : ${params.dir}"
 log.info "Output file                  : ${params.out}"
 log.info ''
@@ -140,19 +144,21 @@ process mvgwas {
     path 'sstats.*.txt', optional: true
 
     script:
+    // compare the text form: --pt false may arrive as a boolean or a string
+    def pt = params.pt.toString() == 'true' ? '--pertrait' : ''
     """
     chunknb=\$(basename $chunk | sed 's/chunk//')
     if [[ \$(cut -f1 $chunk | sort | uniq -c | wc -l) -ge 2 ]]; then
         k=1
         cut -f1 $chunk | sort | uniq | while read chr; do
         region=\$(paste <(grep -P "^\$chr\t" $chunk | head -1) <(grep -P "^\$chr\t" $chunk | tail -1 | cut -f2) | sed 's/\t/:/' | sed 's/\t/-/')
-        test.R --phenotypes $pheno --covariates $cov --genotypes $vcf --region "\$region" --output sstats.\$k.tmp --min_nb_ind_geno ${params.ng} -t ${params.t} -i ${params.i} --verbose 
+        test.R --phenotypes $pheno --covariates $cov --genotypes $vcf --region "\$region" --output sstats.\$k.tmp --min_nb_ind_geno ${params.ng} -t ${params.t} -i ${params.i} ${pt} --verbose
         ((k++))
     done
     cat sstats.*.tmp > sstats.\${chunknb}.txt
     else
         region=\$(paste <(head -1 $chunk) <(tail -1 $chunk | cut -f2) | sed 's/\t/:/' | sed 's/\t/-/')
-        test.R --phenotypes $pheno --covariates $cov --genotypes $vcf --region "\$region" --output sstats.\${chunknb}.txt --min_nb_ind_geno ${params.ng} -t ${params.t} -i ${params.i} --verbose
+        test.R --phenotypes $pheno --covariates $cov --genotypes $vcf --region "\$region" --output sstats.\${chunknb}.txt --min_nb_ind_geno ${params.ng} -t ${params.t} -i ${params.i} ${pt} --verbose
     fi
     """
 }
@@ -166,12 +172,26 @@ process end {
 
     input:
     path out
+    path pheno
 
     output:
     path out
 
     script:
-    if (params.i == 'none')
+    // --pt true: header with the trait names, in the column order of Y in test.R
+    if (params.i == 'none' && params.pt.toString() == 'true')
+    """
+    zcat -f ${pheno} | head -1 | cut -f2- | tr '\\t' '\\n' > traits.txt
+    {
+        printf 'CHR\\tPOS\\tID\\tREF\\tALT\\tF_manta\\tR2_manta\\tP_manta\\tP_manova\\tN\\tAF_ALT'
+        sed 's/^/\\tBETA_/' traits.txt | tr -d '\\n'
+        sed 's/^/\\tSE_/' traits.txt | tr -d '\\n'
+        printf '\\n'
+        cat ${out}
+    } > header_added.tmp
+    rm ${out} && mv header_added.tmp ${out}
+    """
+    else if (params.i == 'none')
     """
     sed -i "1 s/^/CHR\tPOS\tID\tREF\tALT\tF_manta\tR2_manta\tP_manta\tP_manova\\n/" ${out}
     """
@@ -204,7 +224,7 @@ workflow {
     // Collect all results
     collected_ch = sstats_ch.collectFile(name: "${params.out}", sort: { it.name })
     
-    // Final processing
-    end(collected_ch)
+    // Final processing (the pre-processed phenotype file gives the trait names)
+    end(collected_ch, preproc_ch.map { it[0] })
 }
 

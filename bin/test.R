@@ -31,7 +31,9 @@ option_list <- list(
                 help = "Output summary stats", metavar = "FILE"),
     make_option(c("-s", "--seed"), type = "numeric", help = "Set seed for random processes [default %default]",
                 metavar = "NUMERIC", default = 123),
-    make_option(c("-v", "--verbose"), action = "store_true", 
+    make_option(c("-e", "--pertrait"), action = "store_true", default = FALSE,
+                help = "Also write per-trait N, ALT frequency, BETA and SE (for meta-analysis) [default %default]"),
+    make_option(c("-v", "--verbose"), action = "store_true",
                 help = "[default %default]", 
                 default = TRUE)
 )
@@ -92,6 +94,23 @@ check.genotype <- function(geno.df, min.nb.ind.geno = 10) {
         }
         return("PASS")
     })
+}
+
+## Per-trait SNP effects from the model MANTA fits (Y ~ covariates + GT), for
+## meta-analysis. By Frisch-Waugh, BETA_j is the slope of the covariate-adjusted
+## trait j on the covariate-adjusted genotype, and SE_j is the standard error
+## lm(y_j ~ covariates + GT) reports. Returns c(N, AF_ALT, BETA_1..q, SE_1..q).
+per.trait.stats <- function(Ytr, cov.df, snp) {
+    cc <- complete.cases(Ytr, cov.df, snp)                     # same people as manta()
+    X0 <- model.matrix(~ ., data = cov.df[cc, , drop = FALSE])
+    q0 <- qr(X0)                                               # covariates, shared by all traits
+    g  <- qr.resid(q0, snp[cc])                                # genotype residual
+    gg <- sum(g^2)
+    R  <- qr.resid(q0, Ytr[cc, , drop = FALSE])                # trait residuals
+    beta <- drop(crossprod(g, R)) / gg                         # BETA_j
+    rss  <- colSums(R^2) - beta^2 * gg                         # residual sum of squares
+    se   <- sqrt(rss / (sum(cc) - q0$rank - 1) / gg)           # SE_j, df = N - (covariates + GT)
+    c(sum(cc), mean(snp[cc]) / 2, beta, se)                    # N, AF_ALT, BETA_*, SE_*
 }
 
 ## 2. Input files
@@ -155,6 +174,13 @@ if (any(snps.to.keep == "PASS")) {
     geno.df <- geno.df[snps.to.keep == "PASS", ]
     out.df <- c()
     Y <- as.matrix(pheno.df)
+    if (opt$pertrait) {
+        # manta() applies --transform internally: put the betas on the same scale
+        Ytr <- switch(opt$transform, none = Y, sqrt = sqrt(Y), log = log(Y))
+        if (opt$interaction != "none") {
+            warning("--pertrait is only implemented without --interaction; ignored")
+        }
+    }
     if (opt$interaction == "none") {
         for (var in geno.df$variant) {
             snp <- subset(geno.df, variant == var)
@@ -169,7 +195,8 @@ if (any(snps.to.keep == "PASS")) {
                 warning(sprintf("SNP %s skipped",  var))
                 next
             }
-            out.df <- rbind(out.df, c(t(rec), mvfit$aov.tab[1, 4:6],res_manova))
+            pts <- if (opt$pertrait) per.trait.stats(Ytr, cov.df, snp) else NULL
+            out.df <- rbind(out.df, c(t(rec), mvfit$aov.tab[1, 4:6],res_manova, pts))
         }
     } else {
         INT <- paste0(opt$interaction, ":GT")
