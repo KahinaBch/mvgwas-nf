@@ -73,6 +73,8 @@ Parameters:
  --t TRANSFOMATION           phenotype transformation: none, sqrt, log (default: none)
  --i INTERACTION             test for interaction with a covariate: none, <covariate> (default: none)
  --ng INDIVIDUALS/GENOTYPE   minimum number of individuals per genotype group (default: 10)
+ --pt true|false             also write per-trait N, AF_ALT, BETA_<trait>, SE_<trait> for meta-analysis;
+                             only without --i (default: true; false = original 9-column output)
  --dir DIRECTORY             output directory (default: result)
  --out OUTPUT                output file (default: mvgwas.tsv)
 ```
@@ -108,6 +110,16 @@ An output text file containing the multi-trait GWAS summary statistics (default:
 * `P_manta`: P-value from MANTA (non-parametric, permutation-based)
 * `P_manova`: P-value from classical MANOVA (Pillai's trace)
 
+With `--pt true` (the default; not with `--i`), these columns follow, for meta-analysis
+(e.g. Step VII of [mvgwas-pipeline-reproducible](https://github.com/KahinaBch/mvgwas-pipeline-reproducible)):
+
+* `N`: number of samples tested (complete cases for this variant)
+* `AF_ALT`: frequency of the ALT allele in those samples
+* `BETA_<trait>`, `SE_<trait>`: per-trait linear-regression effect of the ALT allele and its
+  standard error, with the same covariates and `--t` transformation as MANTA (equal to `lm()`)
+
+The MANTA and MANOVA columns are unchanged by `--pt`.
+
 When using the interaction option (`--i`), additional columns are provided for the covariate, genotype, and interaction effects.
 
 The output folder and file names can be modified with the `--dir` and `--out` parameters, respectively.
@@ -121,6 +133,7 @@ This fork extends the original [dgarrimar/mvgwas-nf](https://github.com/dgarrima
 | Nextflow syntax | DSL1 (deprecated) | DSL2 (modern) |
 | Statistical tests | MANTA only | MANTA + MANOVA |
 | Output columns | F, R2, P | F_manta, R2_manta, P_manta, P_manova |
+| Per-trait statistics | — | N, AF_ALT, BETA and SE per trait (`--pt`) |
 | Java 8 support | Limited docs | Fully documented |
 
 ### Why add MANOVA?
